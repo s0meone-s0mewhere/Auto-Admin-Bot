@@ -1,0 +1,111 @@
+services:
+  auto-admin-bot-nginx:
+    container_name: "auto-admin-bot-nginx"
+    image: nginx:alpine
+    depends_on:
+      auto-admin-bot-backend:
+        # condition: service_healthy
+        condition: service_started
+      auto-admin-bot-frontend:
+        condition: service_started
+    ports:
+      - "80:80"
+
+    volumes:
+      - ./conf.d:/etc/nginx/conf.d
+      - ./certificates:/etc/nginx/ssl
+    networks:
+      - custom
+
+  auto-admin-bot-backend:
+    environment:
+      - IS_PROD=True
+      - POSTGRES_USER=postgres
+      - POSTGRES_HOST=auto-admin-bot-db
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB_NAME=auto_admin
+      - POSTGRES_PASSWORD_FILE=/run/secrets/db-password
+
+      - JWT_ACCESS_TOKEN_EXPIRE_MINUTES=30
+      - JWT_REFRESH_TOKEN_EXPIRE_DAYS=7
+      - JWT_ALGORITHM=HS256
+
+      - IMAGE_DIR=./static/images
+      - JWT_SECRET_KEY_FILE=/run/secrets/jwt-secret-key
+      - TG_TOKEN_FILE=/run/secrets/tg-token
+      - TG_WEBHOOK_TOKEN_FILE=/run/secrets/tg-webhook-token
+
+      - BASE_SITE=https://unbiased-amazingly-flamingo.ngrok-free.app
+
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "8000:8000"
+    networks:
+      - custom
+    depends_on:
+      - auto-admin-bot-db
+    volumes:
+      - ./bot/static:/bot/static
+    secrets:
+      - db-password
+      - jwt-secret-key
+      - tg-token
+      - tg-webhook-token
+
+  auto-admin-bot-frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    networks:
+      - custom
+    depends_on:
+      - auto-admin-bot-backend
+    volumes:
+      - ./bot/static:/bot/static
+
+  auto-admin-bot-db:
+    image: postgres
+
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB} || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+    secrets:
+       - db-password
+    volumes:
+      - ./auto_admin_bot_db_data:/data/auto_admin_bot_db_data
+    environment:
+      - POSTGRES_DB=auto_admin
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD_FILE=/run/secrets/db-password
+      - PGDATA=/data/auto_admin_bot_db_data
+    ports:
+      - "5432:5432"
+    networks:
+      - custom
+
+networks:
+  custom:
+    driver: bridge
+
+volumes:
+  auto_admin_bot_db_data:
+    driver: local
+
+secrets:
+  db-password:
+    file: ./secrets/pg_password.txt
+  jwt-secret-key:
+    file: ./secrets/jwt_secret_key.txt
+  tg-token:
+    file: ./secrets/tg_token.txt
+  tg-webhook-token:
+    file: ./secrets/tg_webhook_token.txt
+  
